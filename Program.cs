@@ -806,6 +806,20 @@ namespace MimzChainWeb
             if (!m.Success) return (false, "Logo must be a PNG, JPG or WebP image.");
             int decodedLength = m.Groups[2].Value.Length / 4 * 3 - (m.Groups[2].Value.EndsWith("==") ? 2 : m.Groups[2].Value.EndsWith("=") ? 1 : 0);
             if (decodedLength > MaxLogoBytes) return (false, "Logo is larger than 64 KB.");
+            byte[] raw;
+            try { raw = Convert.FromBase64String(m.Groups[2].Value); }
+            catch { return (false, "Logo base64 data is invalid."); }
+            if (raw.Length < 12) return (false, "Logo file is too small or corrupt.");
+            string fmt = m.Groups[1].Value;
+            bool magicOk = fmt switch
+            {
+                "png" => raw[0] == 0x89 && raw[1] == 0x50 && raw[2] == 0x4E && raw[3] == 0x47,
+                "jpeg" => raw[0] == 0xFF && raw[1] == 0xD8 && raw[2] == 0xFF,
+                "webp" => raw[0] == 0x52 && raw[1] == 0x49 && raw[2] == 0x46 && raw[3] == 0x46 &&
+                          raw[8] == 0x57 && raw[9] == 0x45 && raw[10] == 0x42 && raw[11] == 0x50,
+                _ => false
+            };
+            if (!magicOk) return (false, "Logo file header does not match its declared image type.");
             return (true, "");
         }
 
@@ -1672,7 +1686,7 @@ namespace MimzChainWeb
             {
                 q = (q ?? "").Trim();
                 if (q.StartsWith("#")) q = q[1..].Trim();
-                if (string.IsNullOrEmpty(q)) return new { kind = "not_found" };
+                if (string.IsNullOrEmpty(q) || q.Length > 100) return new { kind = "not_found" };
 
                 MimzSuperBlock? blk = int.TryParse(q, out int bIdx) && bIdx >= 0 && bIdx < Chain.Count
                     ? Chain[bIdx]
