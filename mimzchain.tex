@@ -1,0 +1,156 @@
+\documentclass[11pt,a4paper]{article}\usepackage[margin=2.2cm]{geometry}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath,amssymb,booktabs,graphicx,hyperref}
+
+\title{mimzChain: Dual-Parity Self-Repair with Commitment-Bound Integrity\\for an Eight-Slot Ledger}
+\author{Author Name\\Affiliation (to be completed)}\date{}
+\begin{document}
+\maketitle
+
+\begin{abstract}
+We present mimzChain, a prototype ledger that stores each block as eight payload slots protected by a
+dual-parity code over $\mathrm{GF}(2^8)$. The code repairs any one or two corrupted slots exactly, at a
+parity overhead of 25\%. Earlier versions of this design bound the block root only to parity, which let an
+attacker change payloads silently. We fix this by committing each block header to the hash of every slot
+payload and to the digests of both parity vectors, and by signing headers and slots with asymmetric keys.
+A threat-model evaluation over 200 randomized trials per scenario shows that tampering without key
+material is always rejected or repaired exactly, and that in our scenarios a single stolen node key did not
+allow data to be altered. The only silent forgery we observed occurred when the attacker held the block-signing
+key and all node keys; checking the chain tip against an external anchor detects it. We report measured encode and recovery
+latency and linear verification cost. We do not claim instant, constant-time, or Byzantine-fault-tolerant
+behaviour: the prototype is a single process, and no independent consensus is implemented.
+\end{abstract}
+
+\section{Introduction}
+Hash-linked ledgers detect tampering but cannot repair it locally; restoring a damaged block usually requires
+a full replica. Erasure codes offer repair at lower storage cost, but mixing them with ledger integrity raises a
+question that is easy to get wrong: if the integrity root does not commit to the payloads, an attacker can
+rewrite payloads and recompute only the parts the root covers. Our contributions are:
+(1) a dual-parity repair over eight slots, checked against every single and double erasure pattern (Section~\ref{sec:code});
+(2) a header design in which every payload is committed and signed, so that repair cannot be used to launder a forged payload (Section~\ref{sec:ledger});
+(3) a threat model with measured outcomes for nine attack scenarios and a clean baseline (Section~\ref{sec:attacks});
+(4) storage, latency and verification measurements, with bootstrap confidence intervals (Section~\ref{sec:perf}).
+
+\section{Related Work}
+Redactable blockchains rewrite history through trapdoor collisions while keeping hash links intact~\cite{ateniese}.
+Erasure coding has been combined with consensus for permissioned ledgers~\cite{qi,li_polyshard}, and
+regenerating codes under Byzantine faults have been studied in distributed storage~\cite{han}.
+Decentralized storage systems use two-dimensional erasure coding for self-healing~\cite{danezis}, and
+adaptive coding with proof-of-data-possession triggers~\cite{li_aec}. Our system is much smaller in scope than
+these works; we compare against their design points only at the level of storage and fault tolerance.
+
+\section{System Model and Code}\label{sec:code}
+A block $B_m$ holds slots $D_0,\dots,D_7$ with byte lengths $L_i=|D_i|$. Let $L_{\max}=\max_i L_i$ and
+zero-pad each slot to $L_{\max}$. Parity is
+\begin{equation}
+P=\bigoplus_{i=0}^{7}D_i,\qquad Q=\bigoplus_{i=0}^{7} g^{i}\cdot D_i,
+\end{equation}
+with multiplication in $\mathrm{GF}(2^8)$ defined by $x^8+x^4+x^3+x^2+1$ and generator $g=2$.
+For one erasure at slot $x$, $D_x=P\oplus\bigoplus_{i\ne x}D_i$. For two erasures $x<y$, let $P_{xy}=P\oplus\bigoplus_{i\notin\{x,y\}}D_i$
+and $Q_{xy}=Q\oplus\bigoplus_{i\notin\{x,y\}}g^i D_i$. Then
+\begin{equation}
+D_x=(g^{y}P_{xy}\oplus Q_{xy})\cdot(g^{x}\oplus g^{y})^{-1},\qquad D_y=P_{xy}\oplus D_x.
+\end{equation}
+Because $g^x\neq g^y$ for $x\neq y$, the denominator is nonzero and invertible.
+We verified both formulas exhaustively: for 40 random length profiles, every single and double erasure pattern
+($8+28$ per profile) reconstructs the original bytes exactly, giving 2{,}560 slot recoveries with zero failures
+(\texttt{research/test\_codec.py}).
+
+\section{Ledger Design}\label{sec:ledger}
+A block header $H_m$ contains the index, the previous header hash, the slot lengths, the SHA-256 commitment
+$c_i=\mathrm{SHA256}(D_i)$ of every slot, and the digests of $P$ and $Q$. The block key signs
+$\mathrm{SHA256}(H_m)$. Node key $i$ signs $(m,i,c_i)$ for its slot. Verifiers hold only public keys.
+Verification of block $m$ proceeds as follows: check the header signature and the link to the previous header;
+check each slot against its commitment and node signature; if one or two slots fail, reconstruct them from
+parity and accept only if each reconstruction matches its signed commitment; reject if three or more fail, or if the
+parity digests do not match. Repairs are appended to a hash-chained, signed audit log, whose tip is a 256-bit
+digest. Note that the tip gives constant-size state, but checking a particular repair requires the log entries.
+
+\section{Threat Model and Experiments}\label{sec:attacks}
+We consider an attacker who can edit stored bytes and, depending on the scenario, holds some signing keys.
+Each scenario was run for 200 trials with random block and slot choices (\texttt{research/\allowbreak attacks.py}).
+Every trial falls into exactly one class: \emph{rejected} (verification fails), \emph{repaired} (verification
+passes and the data equal the original), or \emph{accepted altered} (verification passes but the data differ from the original; a silent forgery).
+
+\begin{table}[t]
+\centering\footnotesize
+\caption{Outcome of 200 trials per scenario.}
+\label{tab:attacks}
+\begin{tabular}{lrrrr}
+\toprule
+Scenario & Rejected & Repaired & Accepted altered & Clean OK\\
+\midrule
+No tampering & 0 & 0 & 0 & 100\% \\
+S1: payload edit, no keys & 0 & 100\% & 0 & 0 \\
+S2: payload edit and commitment rewritten, no keys & 100\% & 0 & 0 & 0 \\
+S3: header field edit, no keys & 100\% & 0 & 0 & 0 \\
+S4: one node key stolen & 0 & 100\% & 0 & 0 \\
+S5: block key stolen & 100\% & 0 & 0 & 0 \\
+S6: full insider (block and all node keys), no anchor & 0 & 0 & \textbf{100\%} & 0 \\
+S6b: full insider, external tip anchor & 100\% & 0 & 0 & 0 \\
+S7: three silent faults in one block & 100\% & 0 & 0 & 0 \\
+S8: two silent faults in one block & 0 & 100\% & 0 & 0 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:attacks} shows the main result. Without keys, every attempt either fails verification or is repaired
+exactly. A single stolen node key does not let the attacker change data, because the header commitment, which
+requires the block key, still disagrees with the forged payload. The only silent forgery is S6, where the
+attacker holds every key and rewrites the chain. An external anchor for the tip (S6b) detects it. This is a
+boundary of the design: integrity against a party with all keys requires publishing the tip somewhere that party
+cannot alter.
+
+\section{Performance}\label{sec:perf}
+\textbf{Storage.} Parity adds exactly 25\% to the payload bytes. This 25\% is the parity-only overhead. With headers and
+9 signatures per block (one block signature and eight node signatures) the measured total overhead, over 16 blocks
+per configuration, is 1.93$\times$ at 256-byte slots, 1.42$\times$ at 1~KiB, 1.29$\times$ at 4~KiB and 1.26$\times$ at
+16~KiB slots. Fixed costs amortize over larger payloads. Table~\ref{tab:cap} compares design points analytically; the
+replication and XOR figures are design-level, not measured.
+
+\begin{table}[t]
+\centering
+\caption{Design-level comparison (storage multiple of payload; erasures repairable locally).}
+\label{tab:cap}
+\begin{tabular}{lrr}
+\toprule
+Design & Storage & Local repairs\\
+\midrule
+Linear hash chain & 1.00$\times$ & 0 (detect only)\\
+Single-XOR super block & 1.125$\times$ & 1\\
+8-way replication & 8.00$\times$ & up to 7\\
+mimzChain (dual parity; parity only) & 1.25$\times$ (measured total 1.26--1.93$\times$) & 2\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Latency.} Figure~\ref{fig:lat} reports medians over 30 repetitions with 95\% bootstrap confidence intervals. At 1~KiB slots, the median encoding time is 0.0427~ms (CI 0.0426--0.0434~ms), recovering one slot takes 0.0095~ms (CI 0.0094--0.0097~ms), and recovering two slots takes 0.0441~ms (CI 0.0439--0.0451~ms). At 64~KiB slots the medians are 0.81~ms, 0.043~ms and 0.84~ms for the same three operations. Above about 4~KiB, times grow roughly linearly with slot size; smaller slots are dominated by fixed overhead. These are timings of a vectorized Python implementation on one core, so absolute values are not comparable to optimized C or C\#.
+\begin{figure}[t]\centering\includegraphics[width=\columnwidth]{fig_latency.pdf}\caption{Encode and recovery cost versus slot size.}\label{fig:lat}\end{figure}
+
+\textbf{Verification.} Full-chain verification is linear in the number of blocks (Figure~\ref{fig:ver}): about 8.7~ms for 10 blocks, 90~ms for 100, and 259~ms for 300. Each block requires nine Ed25519 signature checks (one header and eight slots) plus hashing and parity checks; we did not profile how the time splits among them. We do not claim constant-time verification.
+\begin{figure}[t]\centering\includegraphics[width=\columnwidth]{fig_verify.pdf}\caption{Full verification time versus chain length.}\label{fig:ver}\end{figure}
+
+\section{Limitations}
+\begin{itemize}
+\item The prototype runs in one process, which holds all keys. It therefore does not test distributed fault tolerance, and the ``votes'' of earlier versions have been removed.
+\item We implement no Byzantine consensus. Quorum claims from earlier drafts are withdrawn.
+\item Without an external anchor, a party holding all keys can rewrite history (S6).
+\item No transaction-level authentication or balance rules are included; these are separate concerns from storage integrity.
+\item Comparisons with the cited systems are qualitative.
+\item Timings come from one run of the benchmark script on one machine, with payloads drawn from the operating system's random source.
+\item The threat-model scenarios are a finite set: S4 tests one stolen node key and S5 tests the block key alone. We did not test a block key combined with a subset of node keys.
+\end{itemize}
+
+\section{Conclusion}
+A dual-parity code over eight slots repairs up to two corrupted slots exactly, at 25\% parity overhead. When each slot payload is committed and signed, the repair cannot be used to launder a forged payload without key material. Measured verification time grows linearly across the three chain lengths tested, and the threat-model outcomes are reproduced by the included script, which uses a fixed seed. Future work includes distributed nodes, external anchoring by default, and transaction authentication.
+
+\bibliographystyle{plain}
+\begin{thebibliography}{9}
+\bibitem{ateniese} G. Ateniese, B. Magri, D. Venturi, E. Andrade, ``Redactable Blockchain -- or -- Rewriting History in Bitcoin and Friends,'' in \emph{Proc. IEEE EuroS\&P}, 2017.
+\bibitem{qi} X.-D. Qi, Z. Zhang, C.-Q. Jin, A.-Y. Zhou, ``BFT-Store: Storage Partition for Permissioned Blockchain via Erasure Coding,'' in \emph{Proc. IEEE ICDE}, 2020.
+\bibitem{li_polyshard} S. Li, M. Yu, C.-S. Yang, A. S. Avestimehr, S. Kannan, P. Viswanath, ``PolyShard: Coded Sharding Achieves Linearly Scaling Efficiency and Security Simultaneously,'' \emph{IEEE Trans. Inf. Forensics Security}, vol.~16, 2021.
+\bibitem{han} Y. S. Han, R. Zheng, W. H. Mow, ``Exact Regenerating Codes for Byzantine Fault Tolerance in Distributed Storage,'' in \emph{Proc. IEEE INFOCOM}, 2012.
+\bibitem{danezis} G. Danezis, G. Giuliari, E. Kokoris Kogias, M. Legner, J.-P. Smith, A. Sonnino, S. Wüst, ``Walrus: An Efficient Decentralized Storage Network,'' arXiv:2505.05370, 2025.
+\bibitem{li_aec} S. Li, W. Yu, K. Wang, M. Han, ``AEC-DS: Adaptive Erasure Coding with PDP-Triggered Reputation and QoS-Aware Migration for Decentralized Storage,'' arXiv:2607.17460, 2026.
+\end{thebibliography}
+\end{document}
