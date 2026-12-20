@@ -592,6 +592,10 @@ namespace MimzChainWeb
     return out.join(' ');
   }
 
+  // NOTE: This is a BIP39-inspired deterministic wallet, NOT standard BIP32.
+  // The seed is PBKDF2(mnemonic, "mimzchain-hd-seed-v1", 2048, SHA-512) and the
+  // child key is HMAC-SHA512(masterSeed, "m/44'/9440'/account'/0/0").
+  // Standard BIP39/BIP32 wallets (MetaMask, Ledger) will derive DIFFERENT addresses.
   async function deriveSubWallet(mnemonic, accountIndex) {
     if (!Number.isInteger(accountIndex) || accountIndex < 0 || accountIndex > 1000) throw new RangeError('accountIndex');
     const clean = normalizeMnemonic(mnemonic);
@@ -751,7 +755,8 @@ const I18N = {
 };
 
 function applyLang() {
-  document.body.dir = lang === 'ar' ? 'rtl' : 'ltr';
+  document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
+  document.documentElement.lang = lang;
   langBtn.textContent = lang === 'ar' ? 'EN' : '\u0639\u0631\u0628\u064a';
   document.querySelectorAll('[data-i18n]').forEach(el => { const k = el.getAttribute('data-i18n'); if (I18N[lang][k]) el.textContent = I18N[lang][k]; });
 }
@@ -880,7 +885,12 @@ function renderSubBar() {
   accLabel.textContent = currentIndex === 0 ? 'Wallet 1 (Master)' : `Wallet ${currentIndex + 1} (Sub #${currentIndex})`;
 }
 async function switchSub(i) { currentIndex = i; localStorage.setItem(K_IDX, String(i)); await loadWalletState(); }
-async function addSub() { currentIndex = subCount; subCount++; localStorage.setItem(K_CNT, String(subCount)); localStorage.setItem(K_IDX, String(currentIndex)); await loadWalletState(); }
+async function addSub() {
+  if (subCount >= 100) { setStatus('Maximum 100 sub-wallets reached.', false); return; }
+  currentIndex = subCount; subCount++;
+  localStorage.setItem(K_CNT, String(subCount)); localStorage.setItem(K_IDX, String(currentIndex));
+  await loadWalletState();
+}
 
 const detailViews = { send:'Send', recv:'Receive', miner:'Grant', swap:'Swap', liq:'Liquidity', bridge:'Bridge', tokens:'Create Token' };
 function openSection(sec) {
@@ -1640,7 +1650,7 @@ async function doBridgeWithdraw() {
       brStatus.className = 'status err';
       return;
     }
-    const chainKey = (bridgeInfo && bridgeInfo.chain) ? bridgeInfo.chain : 'bnb-testnet';
+    const chainKey = (bridgeInfo && (bridgeInfo.chainKey || bridgeInfo.chain)) || 'bnb-testnet';
     const asset = 'USDT';
     const amt = Number(Number(brAmt.value).toFixed(6));
     const evmRec = brEvmAddr.value.trim().toLowerCase();
