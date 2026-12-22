@@ -92,7 +92,7 @@ namespace MimzChainWeb
             LpHolders.TryAdd(provider, 0m);
             LpHolders[provider] += mintedShares;
             RecordPrice();
-            return Math.Round(mintedShares, 6);
+            return Math.Floor(mintedShares * 1_000_000m) / 1_000_000m;
         }
 
         public (decimal outA, decimal outB) RemoveLiquidity(string provider, decimal pct)

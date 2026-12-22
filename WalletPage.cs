@@ -75,6 +75,10 @@ namespace MimzChainWeb
     </div>
   </div>
 
+    <div id="testnetBanner" style="margin:0 0 12px 0;padding:8px 12px;border-radius:10px;border:1px solid rgba(245,158,11,0.45);background:rgba(245,158,11,0.12);color:#fbbf24;font-size:0.78rem;line-height:1.4;text-align:center">
+    <strong>TESTNET ONLY</strong> &middot; Do not use real seed phrases or real funds &mdash; &#1588;&#1576;&#1603;&#1577; &#1578;&#1580;&#1585;&#1610;&#1576;&#1610;&#1577; &#1601;&#1602;&#1591; &#1576;&#1583;&#1608;&#1606; &#1571;&#1605;&#1608;&#1575;&#1604; &#1571;&#1608; &#1603;&#1604;&#1605;&#1575;&#1578; &#1581;&#1602;&#1610;&#1602;&#1610;&#1577;
+  </div>
+
   <!-- 1. WELCOME VIEW -->
   <div id="viewWelcome" class="panel" style="display:none;text-align:center;padding:26px 18px">
     <div class="logo" style="width:52px;height:52px;font-size:1.4rem;margin:0 auto 12px auto">M</div>

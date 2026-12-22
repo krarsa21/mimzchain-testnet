@@ -1420,43 +1420,6 @@ namespace MimzChainWeb
             }
         }
 
-
-        // ---- Multi-chain Bridge: Mint wrapped asset from EVM deposit & Burn for withdrawal ----
-        public (bool ok, string error, int index) BridgeMintAsset(string mimzAddress, string symbol, string name, decimal amount, string chainKey, string evmTxHash)
-        {
-            lock (_chainLock)
-            {
-                if (!Validation.IsAddress(mimzAddress)) return (false, "Invalid MIMZ address.", -1);
-                if (amount <= 0) return (false, "Amount must be > 0.", -1);
-                symbol = (symbol ?? "").Trim().ToUpperInvariant();
-                if (string.IsNullOrEmpty(symbol) || symbol == "MIMZ") return (false, "Invalid bridge symbol.", -1);
-
-                VerifyAndHealChainInternal();
-                if (!_swapEngine.Tokens.TryGetValue(symbol, out var tok))
-                {
-                    long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-                    string contract = "MCT" + CryptoHelper.Sha256Hex($"{symbol}|BRIDGE_MINT|{now}")[..36];
-                    tok = new TokenInfo
-                    {
-                        Symbol = symbol, Name = string.IsNullOrWhiteSpace(name) ? symbol : name,
-                        TotalSupply = amount, CreatorAddress = "BRIDGE_MINT", CreatedAt = now,
-                        ContractAddress = contract, IsStable = symbol == "USDT" || symbol == "MUSDT"
-                    };
-                    _swapEngine.Tokens[symbol] = tok;
-                }
-                else
-                {
-                    tok.TotalSupply += amount;
-                }
-                SavePoolsInternal();
-
-                string shortHash = evmTxHash.Length > 14 ? evmTxHash[..14] : evmTxHash;
-                var mintTx = MimzTransaction.CreateSystem("BRIDGE_MINT", mimzAddress, amount, symbol, "Bridge In", $"{chainKey}:{shortHash}");
-                var block = AddBlockInternal(PadWithCheckpoints(mintTx), mimzAddress, 0);
-                return (true, "", block.Index);
-            }
-        }
-
         public (bool ok, string error, int index, string creditTxId) ConvertMusdtToUsdtSigned(SignedTransferReq req)
         {
             lock (_chainLock)
